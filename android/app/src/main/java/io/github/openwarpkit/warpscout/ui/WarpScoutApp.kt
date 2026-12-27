@@ -182,23 +182,33 @@ internal fun MainNavigation(viewModel: AppViewModel) {
     // replaced when the scan actually found healthy ones.
     val nexWayContext = LocalContext.current
     val nexWayHistory by viewModel.history.collectAsStateWithLifecycle()
-    LaunchedEffect(nexWayHistory, operation.running) {
+    // Keyed on the newest finished scan only, and the work runs on IO:
+    // keying on the whole history list re-ran this on the main thread for
+    // every history emission, and a failed scan (resultJson == null) never
+    // matched, so its pending record lived forever and the effect kept
+    // re-scanning history. A finished scan always settles the pending
+    // record exactly once, success or failure.
+    val nexWayFinished = nexWayHistory.firstOrNull { it.operation == "scan" && it.status != "Running" }
+    LaunchedEffect(nexWayFinished?.id, nexWayFinished?.status, operation.running) {
         if (operation.running) return@LaunchedEffect
-        val store = io.github.openwarpkit.warpscout.data.NexWayStore(nexWayContext)
-        val pending = store.pending() ?: return@LaunchedEffect
-        val item = nexWayHistory.firstOrNull {
-            it.operation == "scan" && it.protocol == pending.protocol &&
-                it.startedAt >= pending.startedAt - 5_000 && it.status != "Running" &&
-                it.resultJson != null
-        } ?: return@LaunchedEffect
-        store.clearPending()
-        val endpoints = io.github.openwarpkit.warpscout.data.nexWayBestEndpoints(item.resultJson, pending.topN)
-        val label = if (pending.kind == "amnezia") "Amnezia" else "MASQUE"
-        store.lastResult = if (endpoints.isEmpty()) {
-            "⚠️ اسکن $label تمام شد ولی اندپوینت سالم و ماندگاری پیدا نشد؛ اندپوینت‌های قبلی ربات دست نخوردند."
-        } else {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching {
+        val item = nexWayFinished ?: return@LaunchedEffect
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val store = io.github.openwarpkit.warpscout.data.NexWayStore(nexWayContext)
+            val pending = store.pending() ?: return@withContext
+            if (item.protocol != pending.protocol || item.startedAt < pending.startedAt - 5_000) {
+                return@withContext
+            }
+            store.clearPending()
+            val label = if (pending.kind == "amnezia") "Amnezia" else "MASQUE"
+            val endpoints = io.github.openwarpkit.warpscout.data.nexWayBestEndpoints(item.resultJson, pending.topN)
+            store.lastResult = when {
+                item.status == "Failed" ->
+                    "❌ اسکن $label روی این شبکه به نتیجه نرسید (${item.issueKey ?: "خطای نامشخص"})؛ اندپوینت‌های قبلی ربات دست نخوردند. اگر UDP روی این اینترنت بسته است، اسکن MASQUE H2 را امتحان کن."
+                item.status == "Interrupted" ->
+                    "⏹ اسکن $label متوقف شد؛ اندپوینت‌های قبلی ربات دست نخوردند."
+                endpoints.isEmpty() ->
+                    "⚠️ اسکن $label تمام شد ولی اندپوینت سالم و ماندگاری پیدا نشد؛ اندپوینت‌های قبلی ربات دست نخوردند."
+                else -> runCatching {
                     val result = io.github.openwarpkit.warpscout.data.NexWayClient.pushEndpoints(
                         store.server, store.token(), pending.kind, pending.mode, endpoints
                     )

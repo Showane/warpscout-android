@@ -19,6 +19,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,16 +66,20 @@ fun NexWayScreen(viewModel: AppViewModel) {
     val operation by viewModel.operation.collectAsStateWithLifecycle()
 
     var server by rememberSaveable { mutableStateOf(store.server) }
-    var tokenInput by rememberSaveable { mutableStateOf("") }
+    var tokenInput by remember { mutableStateOf("") }
     var hasToken by rememberSaveable { mutableStateOf(store.hasToken()) }
     var statusText by rememberSaveable { mutableStateOf(store.lastResult) }
-    var busy by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
 
     var protocol by rememberSaveable { mutableStateOf("awg31") }
     var presetId by rememberSaveable { mutableStateOf(ScanPreset.Durable.id) }
     var topN by rememberSaveable { mutableStateOf(10) }
     var mode by rememberSaveable { mutableStateOf("replace") }
-    var confirmDeleteKind by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDeleteKind by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(operation.running) {
+        if (!operation.running && store.lastResult.isNotBlank()) statusText = store.lastResult
+    }
 
     fun kindOf(p: String) = if (p == "awg31") "amnezia" else "masque"
     fun kindLabel(kind: String) = if (kind == "amnezia") "Amnezia" else "MASQUE"
@@ -109,7 +114,7 @@ fun NexWayScreen(viewModel: AppViewModel) {
         val resolved = resolveScanOptions(
             preset = preset,
             expertEnabled = true,
-            expert = ExpertScanOptions(protocol = protocol)
+            expert = ExpertScanOptions(protocol = protocol, jobs = 16)
         )
         val payload = JSONObject()
             .put("protocol", resolved.protocol)
@@ -250,7 +255,7 @@ fun NexWayScreen(viewModel: AppViewModel) {
                     }
                     if (operation.running) {
                         Text(
-                            "⏳ در حال اسکن… ${operation.completed}/${operation.total} · سالم تا الان: ${operation.working}",
+                            "⏳ ${operation.phase} · ${operation.completed}/${operation.total} · سالم تا الان: ${operation.working}",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         OutlinedButton(onClick = { viewModel.stop() }, modifier = Modifier.fillMaxWidth()) {

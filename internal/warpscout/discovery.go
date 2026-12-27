@@ -107,40 +107,71 @@ func reachablePorts(ctx context.Context, run protoRun, ips []netip.Addr, timeout
 		return ports, err
 	}
 	// No primary port got through: locked-down network, sweep the alternates.
-	return probePorts(ctx, run, sampled, extendedWarpPorts, timeout, jobs, emit, "Phase 1: sweeping alternate WARP ports", barSweep)
+	// A handful of addresses is enough to learn which ports pass; sweeping
+	// the whole sample multiplies the dead-network wait for no new answer.
+	sweep := sampled
+	if len(sweep) > extendedProbeAddrs {
+		sweep = sweep[:extendedProbeAddrs]
+	}
+	return probePorts(ctx, run, sweep, extendedWarpPorts, timeout, jobs, emit, "Phase 1: sweeping alternate WARP ports", barSweep)
 }
 
-// One address at a time per tunnel, so the answer stays one address's port list
-// rather than a mix: the first address that answers wins and cancels the rest.
-// Sequentially this cost 4+50 ports x -timeout per dead address, measured at 109s
-// on an address that answers nothing, times the whole sample.
+const (
+	// Addresses used for the extended-port sweep on a locked-down network.
+	extendedProbeAddrs = 4
+	// Open ports that are enough to stop probing: phase 2 tries them in
+	// order, so a few spares cover per-endpoint port variance.
+	probeEnoughPorts = 3
+)
+
+type portProbeTask struct {
+	ip   netip.Addr
+	port int
+}
+
+// Port-major task order: every sampled address is tried on the first port
+// before moving to the next, so a reachable port is found in the first
+// round instead of after one address's whole sequential port list.
+func portProbeTasks(ips []netip.Addr, ports []int) []portProbeTask {
+	tasks := make([]portProbeTask, 0, len(ips)*len(ports))
+	for _, port := range ports {
+		for _, ip := range ips {
+			tasks = append(tasks, portProbeTask{ip: ip, port: port})
+		}
+	}
+	return tasks
+}
+
+// Every (address, port) pair is its own pool job, so a network that drops
+// all UDP (measured on Irancell fixed Wi-Fi) finishes phase 1 in
+// tasks/jobs x timeout with progress moving per probe, instead of one
+// address sequentially burning 4+54 timeouts (~2 minutes at 0 progress,
+// repeated per auto-I1 candidate, which looked like a scan that never
+// starts). Probing stops early once enough distinct ports answer.
 func probePorts(ctx context.Context, run protoRun, ips []netip.Addr, ports []int, timeout time.Duration, jobs int, emit emitter, label string, kind barKind) ([]int, error) {
-	emit(barBeginMsg{label: label, total: len(ips), kind: kind})
+	tasks := portProbeTasks(ips, ports)
+	emit(barBeginMsg{label: label, total: len(tasks), kind: kind})
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	var mu sync.Mutex
 	open := make(map[int]bool)
-	err := runTunnelPool(jobs, run, len(ips), func(tn tunnel, i int) {
+	err := runTunnelPool(jobs, run, len(tasks), func(tn tunnel, i int) {
 		defer emit(probedMsg{})
-		found := make(map[int]bool)
-		for _, port := range ports {
-			if ctx.Err() != nil {
-				return
-			}
-			if tn.handshake(ctx, net.JoinHostPort(ips[i].String(), strconv.Itoa(port)), timeout) {
-				found[port] = true
-			}
+		if ctx.Err() != nil {
+			return
 		}
-		if len(found) == 0 {
+		task := tasks[i]
+		if !tn.handshake(ctx, net.JoinHostPort(task.ip.String(), strconv.Itoa(task.port)), timeout) {
 			return
 		}
 		mu.Lock()
-		if len(open) == 0 {
-			open = found
-		}
+		open[task.port] = true
+		enough := len(open) >= probeEnoughPorts
 		mu.Unlock()
-		cancel()
+		if enough {
+			cancel()
+		}
 	})
 	if err != nil {
 		return nil, err
