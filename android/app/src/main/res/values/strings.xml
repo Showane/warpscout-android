@@ -18,11 +18,12 @@
     <string name="telegram_no">No</string>
     <string name="profile_default_name" translatable="false">Account %1$d</string>
     <string name="telegram" translatable="false">Telegram</string>
-    <string name="app_name">WarpScout</string>
+    <string name="app_name">NexWay Scanner</string>
     <string name="nav_scan">Scan</string>
     <string name="nav_history">History</string>
     <string name="nav_tools">Tools</string>
     <string name="nav_settings">Settings</string>
+    <string name="nav_nexway">NexWay</string>
     <string name="scan_title">Endpoint scan</string>
     <string name="scan_description">Test Cloudflare WARP endpoints from this device.</string>
     <string name="preset_standard">Standard</string>

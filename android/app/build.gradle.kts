@@ -24,7 +24,7 @@ android {
     ndkVersion = "28.2.13676358"
 
     defaultConfig {
-        applicationId = "io.github.openwarpkit.warpscout"
+        applicationId = "io.github.openwarpkit.warpscout.nexway"
         minSdk = 26
         targetSdk = 37
         versionCode = versionCodeValue.get()

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Build
 import io.github.openwarpkit.warpscout.ui.components.ScanGlyph
+import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -79,6 +80,7 @@ import io.github.openwarpkit.warpscout.ui.components.LocalNavigationOverlayHeigh
 import io.github.openwarpkit.warpscout.ui.screen.AboutScreen
 import io.github.openwarpkit.warpscout.ui.screen.ConfigScreen
 import io.github.openwarpkit.warpscout.ui.screen.HistoryScreen
+import io.github.openwarpkit.warpscout.ui.screen.NexWayScreen
 import io.github.openwarpkit.warpscout.ui.screen.OnboardingScreen
 import io.github.openwarpkit.warpscout.ui.screen.ProfilesScreen
 import io.github.openwarpkit.warpscout.ui.screen.ReportScreen
@@ -98,6 +100,7 @@ private data class Destination(
 private val destinations = listOf(
     Destination("scan", R.string.nav_scan, ScanGlyph),
     Destination("history", R.string.nav_history, Icons.Outlined.History),
+    Destination("nexway", R.string.nav_nexway, Icons.Outlined.CloudUpload),
     Destination("tools", R.string.nav_tools, Icons.Outlined.Build),
     Destination("settings", R.string.nav_settings, Icons.Outlined.Settings)
 )
@@ -171,6 +174,43 @@ internal fun MainNavigation(viewModel: AppViewModel) {
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val operation by viewModel.operation.collectAsStateWithLifecycle()
+    // NexWay fork: when a scan started from the NexWay tab finishes,
+    // upload its best endpoints to the bot automatically. Lives here
+    // (not in the screen) so it still runs while the progress/report
+    // screens are showing; the bot confirms in Telegram and the
+    // outcome is kept for the NexWay tab. Old endpoints are only
+    // replaced when the scan actually found healthy ones.
+    val nexWayContext = LocalContext.current
+    val nexWayHistory by viewModel.history.collectAsStateWithLifecycle()
+    LaunchedEffect(nexWayHistory, operation.running) {
+        if (operation.running) return@LaunchedEffect
+        val store = io.github.openwarpkit.warpscout.data.NexWayStore(nexWayContext)
+        val pending = store.pending() ?: return@LaunchedEffect
+        val item = nexWayHistory.firstOrNull {
+            it.operation == "scan" && it.protocol == pending.protocol &&
+                it.startedAt >= pending.startedAt - 5_000 && it.status != "Running" &&
+                it.resultJson != null
+        } ?: return@LaunchedEffect
+        store.clearPending()
+        val endpoints = io.github.openwarpkit.warpscout.data.nexWayBestEndpoints(item.resultJson, pending.topN)
+        val label = if (pending.kind == "amnezia") "Amnezia" else "MASQUE"
+        store.lastResult = if (endpoints.isEmpty()) {
+            "⚠️ اسکن $label تمام شد ولی اندپوینت سالم و ماندگاری پیدا نشد؛ اندپوینت‌های قبلی ربات دست نخوردند."
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val result = io.github.openwarpkit.warpscout.data.NexWayClient.pushEndpoints(
+                        store.server, store.token(), pending.kind, pending.mode, endpoints
+                    )
+                    if (pending.mode == "replace") {
+                        "✅ ${endpoints.size} اندپوینت تازه $label به ربات فرستاده شد و جای ${result.optInt("deleted")} اندپوینت قدیمی را گرفت."
+                    } else {
+                        "✅ ${endpoints.size} اندپوینت تازه $label به ربات اضافه شد (مجموع: ${result.optInt("total")})."
+                    }
+                }.getOrElse { "❌ ارسال به ربات نشد: ${it.message}" }
+            }
+        }
+    }
     var scanAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     val registerScanAction = remember { { action: (() -> Unit)? -> scanAction = action } }
     var pendingStart by remember { mutableStateOf(false) }
@@ -340,6 +380,9 @@ private fun AppNavHost(
                 onOpenReport = { historyId -> navController.navigate("report/$historyId") }
             )
         }
+        screen(navController, "nexway") {
+            NexWayScreen(viewModel)
+        }
         screen(navController, "tools") { entry ->
             ToolsScreen(
                 viewModel = viewModel,
@@ -421,6 +464,7 @@ private fun NavBackStackEntry.onDetailChanged(): (Boolean) -> Unit {
 private fun primaryRouteFor(route: String?): String? = when {
     route == SCAN_ROUTE || route == "scan-progress" -> SCAN_ROUTE
     route == "history" -> "history"
+    route == "nexway" -> "nexway"
     route == "tools" -> "tools"
     route == "settings" -> "settings"
     route == "about" || route == "profiles" -> "settings"

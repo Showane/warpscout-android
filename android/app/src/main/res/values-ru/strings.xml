@@ -21,6 +21,7 @@
     <string name="nav_history">История</string>
     <string name="nav_tools">Инструменты</string>
     <string name="nav_settings">Настройки</string>
+    <string name="nav_nexway">NexWay</string>
     <string name="scan_title">Сканирование адресов</string>
     <string name="scan_description">Проверка адресов Cloudflare WARP с этого устройства.</string>
     <string name="preset_standard">Стандартный</string>

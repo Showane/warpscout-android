@@ -220,7 +220,10 @@ class AppViewModel @Inject constructor(
     }
 
     fun checkUpdates() {
+        // NexWay fork: upstream WarpScout releases must never replace
+        // this build (they have no NexWay tab), so update checks are off.
         mutableUpdateResult.value = null
+        return
         viewModelScope.launch {
             mutableUpdateChecking.value = true
             val result = runCatching { updateChecker.check() }
@@ -462,6 +465,8 @@ class AppViewModel @Inject constructor(
     }
 
     private suspend fun initializeUpdates() {
+        // NexWay fork: see checkUpdates().
+        return
         val installedVersion = BuildConfig.VERSION_NAME.substringBefore('-')
         val stored = updateStateStore.snapshot()
         if (stored.availableUpdate != null && compareVersions(stored.availableUpdate.version, installedVersion) <= 0) {
